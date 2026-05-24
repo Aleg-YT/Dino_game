@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Dino Docker Game Pro</title>
+    <style>
+        body { font-family: 'Courier New', Courier, monospace; text-align: center; background: #222; color: white; margin-top: 50px; overflow: hidden;}
+        h1 { color: green; text-shadow: 0 0 10px green;}
+        #game { 
+                    width: 600px; height: 200px; 
+                    border: 4px solid green; margin: 0 auto; 
+                    
+                    /* --- ВОТ ЭТОТ БЛОК МЫ ИЗМЕНИЛИ --- */
+                    background-color: #000; /* Фон по умолчанию, если картинка не загрузится */
+                    background-image: url('/static/bg.png'); /* Путь к твоему фону */
+                    background-size: cover; /* Картинка растянется на всё поле */
+                    background-repeat: no-repeat;
+                    /* ---------------------------------- */
+                    
+                    position: relative; overflow: hidden; 
+                    box-shadow: 0 0 20px green;
+                }        
+        /* Использование ПНГ картинок в CSS */
+        #dino { 
+            width: 40px; height: 40px; 
+            position: absolute; top: 160px; left: 50px; 
+            background-image: url('/static/dino.png'); /* Путь к картинке */
+            background-size: contain; background-repeat: no-repeat;
+            display: none; /* Скрыт до старта */
+        }
+        
+        /* Классы для разных типов препятствий, которые будет спавнить JS */
+        .obstacle { 
+            height: 40px; 
+            position: absolute; top: 160px; 
+            background-size: contain; background-repeat: no-repeat;
+        }
+        .cactus-single { width: 20px; background-image: url('/static/cactus.png'); }
+        .cactus-double { width: 45px; background-image: url('/static/cactus_double.png'); }
+
+        .jump { animation: jumpAnim 0.5s linear; }
+        @keyframes jumpAnim {
+            0% { top: 160px; }
+            40% { top: 70px; }
+            60% { top: 70px; }
+            100% { top: 160px; }
+        }
+
+        #scoreBoard { font-size: 24px; margin-bottom: 10px; font-weight: bold; color: green;}
+        
+        #startScreen { position: absolute; width: 100%; height: 100%; background: rgba(0,0,0,0.8); display: flex; flex-direction: column; justify-content: center; align-items: center; cursor: pointer;}
+        #startScreen h2 { color: green; animation: blink 1s infinite;}
+        
+        #gameOverScreen { display: none; position: absolute; width: 100%; height: 100%; background: rgba(0,0,0,0.9); flex-direction: column; justify-content: center; align-items: center; top: 0; z-index: 10; }
+        #gameOverScreen h2 { color: red; text-shadow: 0 0 10px red; }
+        
+        #leaderboard { width: 350px; margin: 30px auto; text-align: left; background: #111; padding: 20px; border-radius: 8px; border: 2px solid green; box-shadow: 0 0 10px green; }
+        #leaderboard h3 { text-align: center; color: green; }
+        input, button { padding: 10px; margin: 5px; background: #333; border: 1px solid green; color: white; border-radius: 5px; }
+        button { cursor: pointer; background: green; color: white; font-weight: bold; border: none; }
+        button:hover { background: darkgreen; }
+        
+        @keyframes blink { 50% { opacity: 0; } }
+    </style>
+</head>
+<body>
+
+    <h1>Dino Docker Pro</h1>
+    <div id="scoreBoard">Счет: <span id="score">0</span></div>
+
+    <div id="game">
+        <div id="startScreen" onclick="startGame()">
+            <h2>КЛИКНИ ИЛИ <br> ЖМИ ПРОБЕЛ ДЛЯ СТАРТА</h2>
+        </div>
+
+        <div id="dino"></div>
+        <div id="gameOverScreen">
+            <h2>GAME OVER! Твой счет: <span id="finalScore"></span></h2>
+            <p>Уникальное имя для Топ-100:</p>
+            <input type="text" id="playerName" placeholder="Твое Имя" maxlength="15">
+            <button onclick="saveScore()">Сохранить результат</button>
+            <button onclick="resetGame()">Играть снова</button>
+            <p id="errorMsg" style="color: red;"></p>
+        </div>
+    </div>
+
+    <div id="leaderboard">
+        <h3>Топ-100 игроков 🏆</h3>
+        <ol id="topList"></ol>
+    </div>
+
+    <script>
+        const game = document.getElementById("game");
+        const dino = document.getElementById("dino");
+        const startScreen = document.getElementById("startScreen");
+        const gameOverScreen = document.getElementById("gameOverScreen");
+        
+        let isAlive = false;
+        let gameStarted = false;
+        let score = 0;
+        let scoreInterval;
+        let obstacleTimeout;
+        let obstacles = [];
+        let gameSpeed = 5; // Начальная скорость движения препятствий
+
+        function jump() {
+            if (dino.classList != "jump" && isAlive) {
+                dino.classList.add("jump");
+                setTimeout(() => dino.classList.remove("jump"), 500);
+            }
+        }
+
+        // Общая функция для старта и прыжка
+        function handleInput(event) {
+            // Игнорируем клики по кнопкам ввода имени после проигрыша
+            if (event.target.tagName === 'INPUT' || event.target.tagName === 'BUTTON') return;
+            
+            if (!gameStarted) {
+                startGame();
+            } else {
+                jump();
+            }
+        }
+
+        // Прыжок на Пробел
+        document.addEventListener("keydown", (e) => {
+            if (e.code === "Space") handleInput(e);
+        });
+
+        // Прыжок на клик мыши (ЛКМ) по всему окну
+        window.addEventListener("mousedown", (e) => {
+            if (e.button === 0) handleInput(e); // 0 — это левая кнопка мыши
+        });
+
+        // Основная функция старта игры
+        function startGame() {
+            if (gameStarted) return;
+            gameStarted = true;
+            isAlive = true;
+            score = 0;
+            gameSpeed = 5;
+            document.getElementById("score").innerText = score;
+            startScreen.style.display = "none";
+            gameOverScreen.style.display = "none";
+            dino.style.display = "block";
+            
+            // Запускаем счетчик
+            scoreInterval = setInterval(() => {
+                score++;
+                document.getElementById("score").innerText = score;
+                // Увеличиваем скорость игры каждые 200 очков
+                if (score % 200 === 0) gameSpeed += 1;
+            }, 100);
+
+            // Начинаем спавнить препятствия
+            spawnObstacle();
+            
+            // Запускаем игровой цикл движения и проверки столкновений
+            requestAnimationFrame(gameLoop);
+            loadLeaderboard(); // Обновляем лидерборд при старте
+        }
+
+        // Сложная логика спавна препятствий (решает проблему "слишком простых препятствий")
+        function spawnObstacle() {
+            if (!isAlive) return;
+
+            let type = 'cactus-single';
+            let width = 20;
+
+            // После 500 очков добавляем двойные препятствия ( cactus_double.png)
+            if (score > 500 && Math.random() > 0.5) {
+                type = 'cactus-double';
+                width = 45;
+            }
+
+            const obstacle = document.createElement("div");
+            obstacle.classList.add("obstacle", type);
+            obstacle.style.left = "600px"; // Старт за экраном
+            game.appendChild(obstacle);
+            
+            // Сохраняем объект препятствия
+            obstacles.push({ element: obstacle, x: 600, width: width });
+
+            // Рандомный тайминг до следующего спавна (зависит от счета)
+            let baseDelay = 1500;
+            if (score > 800) baseDelay = 1000; // Чаще спавн после 800
+            
+            let delay = baseDelay + Math.random() * 1000; 
+            
+            obstacleTimeout = setTimeout(spawnObstacle, delay);
+        }
+
+        // Основной игровой цикл движения
+        function gameLoop() {
+            if (!isAlive) return;
+
+            const dinoRect = dino.getBoundingClientRect();
+            let obstacleToRemove = null;
+
+            obstacles.forEach((obs, index) => {
+                // Двигаем препятствие
+                obs.x -= gameSpeed;
+                obs.element.style.left = obs.x + "px";
+
+                // Проверка столкновения (хитбокс)
+                const obsRect = obs.element.getBoundingClientRect();
+                
+                // Узкий хитбокс для более честной игры
+                if (
+                    dinoRect.right - 10 > obsRect.left &&
+                    dinoRect.left + 10 < obsRect.right &&
+                    dinoRect.bottom - 5 > obsRect.top
+                ) {
+                    gameOver();
+                }
+
+                // Удаляем препятствие, если оно ушло за экран
+                if (obs.x < -100) {
+                    obs.element.remove();
+                    obstacleToRemove = index;
+                }
+            });
+
+            if (obstacleToRemove !== null) {
+                obstacles.splice(obstacleToRemove, 1);
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        function gameOver() {
+            isAlive = false;
+            gameStarted = false;
+            dino.style.display = "none";
+            
+            clearInterval(scoreInterval);
+            clearTimeout(obstacleTimeout);
+            
+            // Удаляем все оставшиеся препятствия с экрана
+            obstacles.forEach(obs => obs.element.remove());
+            obstacles = [];
+
+            document.getElementById("finalScore").innerText = score;
+            gameOverScreen.style.display = "flex";
+        }
+
+        function resetGame() {
+            gameOverScreen.style.display = "none";
+            startScreen.style.display = "flex";
+            document.getElementById("playerName").value = "";
+            document.getElementById("errorMsg").innerText = "";
+            document.getElementById("score").innerText = "0";
+        }
+
+        // API логика (не меняем, она рабочая)
+        async function saveScore() {
+            const name = document.getElementById("playerName").value;
+            const errorMsg = document.getElementById("errorMsg");
+            if(!name) { errorMsg.innerText = "Имя пустое!"; return; }
+            const response = await fetch('/api/save_score', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: name, score: score })
+            });
+            const result = await response.json();
+            if (result.error) {
+                errorMsg.innerText = result.error; errorMsg.style.color="red";
+            } else {
+                errorMsg.style.color = "lightgreen";
+                errorMsg.innerText = "Успешно сохранено!";
+                loadLeaderboard();
+                setTimeout(() => resetGame(), 2000);
+            }
+        }
+        async function loadLeaderboard() {
+            const response = await fetch('/api/leaderboard');
+            const data = await response.json();
+            const list = document.getElementById("topList");
+            list.innerHTML = "";
+            data.forEach(p => {
+                let li = document.createElement("li");
+                li.innerText = `${p.name} - ${p.score}`;
+                list.appendChild(li);
+            });
+        }
+        loadLeaderboard(); // Первая загрузка топа
+    </script>
+</body>
+</html>
